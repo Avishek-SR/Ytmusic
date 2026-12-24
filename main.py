@@ -68,6 +68,11 @@ def get_stream(
         "skip_download": True,
         "noplaylist": True,
         "extract_flat": False,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["ios", "android", "web"]
+            }
+        },
     }
 
     # Copy read-only Render Secret File to writable /tmp so yt-dlp doesn't crash
