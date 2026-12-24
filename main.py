@@ -66,6 +66,7 @@ def get_stream(
         "skip_download": True,
         "noplaylist": True,
         "extract_flat": False,
+        "cookiefile": "/etc/secrets/cookies.txt",
     }
 
     try:
