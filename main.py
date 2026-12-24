@@ -1,3 +1,5 @@
+import os
+import shutil
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from ytmusicapi import YTMusic
@@ -66,8 +68,14 @@ def get_stream(
         "skip_download": True,
         "noplaylist": True,
         "extract_flat": False,
-        "cookiefile": "/etc/secrets/cookies.txt",
     }
+
+    # Copy read-only Render Secret File to writable /tmp so yt-dlp doesn't crash
+    secret_cookie = "/etc/secrets/cookies.txt"
+    tmp_cookie = "/tmp/cookies.txt"
+    if os.path.exists(secret_cookie):
+        shutil.copyfile(secret_cookie, tmp_cookie)
+        ydl_opts["cookiefile"] = tmp_cookie
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
