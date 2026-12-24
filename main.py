@@ -54,20 +54,13 @@ def get_stream(
 
     youtube_url = f"https://www.youtube.com/watch?v={video_id}"
 
-    # "audio" -> best m4a/aac for native iOS AVPlayer background playback
-    # "video" -> single mp4 file with both video+audio for native VideoPlayer/AVPlayer
-    if media == "video":
-        fmt = "best[ext=mp4][vcodec!=none][acodec!=none]/best[ext=mp4]/best"
-    else:
-        fmt = "bestaudio[ext=m4a]/bestaudio/best"
-
     ydl_opts = {
-        "format": fmt,
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
         "noplaylist": True,
         "extract_flat": False,
+        "ignore_no_formats_error": True,
         "extractor_args": {
             "youtube": {
                 "player_client": ["ios", "android", "web"]
@@ -85,16 +78,59 @@ def get_stream(
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(youtube_url, download=False)
-            stream_url = info.get("url")
+            formats = info.get("formats") or []
+
+            chosen = None
+            if media == "video":
+                # 1. Combined mp4 with both video + audio
+                combined = [
+                    f for f in formats
+                    if f.get("url")
+                    and f.get("vcodec") != "none"
+                    and f.get("acodec") != "none"
+                ]
+                if combined:
+                    mp4s = [f for f in combined if f.get("ext") == "mp4"]
+                    chosen = (mp4s or combined)[-1]
+                # 2. Fallback: HLS/m3u8 manifest (iOS AVPlayer plays m3u8 natively with video+audio)
+                if not chosen:
+                    hls = [
+                        f for f in formats
+                        if f.get("url") and "m3u8" in (f.get("protocol") or "")
+                    ]
+                    if hls:
+                        chosen = hls[-1]
+            else:
+                # Audio-only: prefer m4a (AAC) for iOS AVPlayer background playback
+                audios = [
+                    f for f in formats
+                    if f.get("url")
+                    and f.get("acodec") != "none"
+                    and f.get("vcodec") == "none"
+                ]
+                if audios:
+                    m4as = [f for f in audios if f.get("ext") == "m4a"]
+                    chosen = (m4as or audios)[-1]
+
+            # Final fallback: any playable format URL
+            if not chosen:
+                playable = [f for f in formats if f.get("url")]
+                if playable:
+                    chosen = playable[-1]
+
+            stream_url = chosen.get("url") if chosen else info.get("url")
             if not stream_url:
-                raise HTTPException(status_code=404, detail="Could not extract stream URL")
+                raise HTTPException(
+                    status_code=404,
+                    detail="No playable stream URL found for this video.",
+                )
 
             return {
                 "videoId": video_id,
                 "title": info.get("title"),
                 "duration": info.get("duration"),
                 "streamUrl": stream_url,
-                "ext": info.get("ext", "m4a" if media == "audio" else "mp4"),
+                "ext": (chosen.get("ext") if chosen else None) or info.get("ext", "mp4"),
                 "media": media,
             }
     except HTTPException:
