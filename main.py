@@ -80,45 +80,56 @@ def get_stream(
             info = ydl.extract_info(youtube_url, download=False)
             formats = info.get("formats") or []
 
+            # Filter out storyboard/thumbnail previews (mhtml / jpg / webp / png)
+            real_formats = [
+                f for f in formats
+                if f.get("url")
+                and f.get("ext") not in ("mhtml", "jpg", "jpeg", "webp", "png")
+                and "storyboard" not in (f.get("format_note") or "").lower()
+            ]
+
+            if not real_formats:
+                raise HTTPException(
+                    status_code=404,
+                    detail={
+                        "error": "YouTube returned no audio/video formats (only storyboards). Likely PO-token or IP restriction on Render.",
+                        "available_exts": list({f.get("ext") for f in formats}),
+                    },
+                )
+
             chosen = None
             if media == "video":
-                # 1. Combined mp4 with both video + audio
+                # 1. Combined video + audio
                 combined = [
-                    f for f in formats
-                    if f.get("url")
-                    and f.get("vcodec") != "none"
-                    and f.get("acodec") != "none"
+                    f for f in real_formats
+                    if f.get("vcodec") != "none" and f.get("acodec") != "none"
                 ]
                 if combined:
                     mp4s = [f for f in combined if f.get("ext") == "mp4"]
                     chosen = (mp4s or combined)[-1]
-                # 2. Fallback: HLS/m3u8 manifest (iOS AVPlayer plays m3u8 natively with video+audio)
+                # 2. Fallback: HLS/m3u8 manifest (iOS AVPlayer plays m3u8 natively)
                 if not chosen:
                     hls = [
-                        f for f in formats
-                        if f.get("url") and "m3u8" in (f.get("protocol") or "")
+                        f for f in real_formats
+                        if "m3u8" in (f.get("protocol") or "")
                     ]
                     if hls:
                         chosen = hls[-1]
             else:
                 # Audio-only: prefer m4a (AAC) for iOS AVPlayer background playback
                 audios = [
-                    f for f in formats
-                    if f.get("url")
-                    and f.get("acodec") != "none"
-                    and f.get("vcodec") == "none"
+                    f for f in real_formats
+                    if f.get("acodec") != "none" and f.get("vcodec") == "none"
                 ]
                 if audios:
                     m4as = [f for f in audios if f.get("ext") == "m4a"]
                     chosen = (m4as or audios)[-1]
 
-            # Final fallback: any playable format URL
+            # Final fallback: any real playable audio/video format
             if not chosen:
-                playable = [f for f in formats if f.get("url")]
-                if playable:
-                    chosen = playable[-1]
+                chosen = real_formats[-1]
 
-            stream_url = chosen.get("url") if chosen else info.get("url")
+            stream_url = chosen.get("url")
             if not stream_url:
                 raise HTTPException(
                     status_code=404,
@@ -130,7 +141,7 @@ def get_stream(
                 "title": info.get("title"),
                 "duration": info.get("duration"),
                 "streamUrl": stream_url,
-                "ext": (chosen.get("ext") if chosen else None) or info.get("ext", "mp4"),
+                "ext": chosen.get("ext") or info.get("ext", "mp4"),
                 "media": media,
             }
     except HTTPException:
