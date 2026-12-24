@@ -1,6 +1,7 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from ytmusicapi import YTMusic
+import yt_dlp
 
 app = FastAPI()
 yt = YTMusic()
@@ -39,3 +40,50 @@ def get_lyrics(video_id: str):
     if not lyrics_id:
         return {"lyrics": "No lyrics found."}
     return yt.get_lyrics(lyrics_id)
+
+@app.get("/stream")
+def get_stream(
+    videoId: str = Query(..., description="YouTube videoId"),
+    media: str = Query("audio", description="audio or video"),
+):
+    video_id = videoId.strip()
+    if not video_id:
+        raise HTTPException(status_code=400, detail="Missing videoId")
+
+    youtube_url = f"https://www.youtube.com/watch?v={video_id}"
+
+    # "audio" -> best m4a/aac for native iOS AVPlayer background playback
+    # "video" -> single mp4 file with both video+audio for native VideoPlayer/AVPlayer
+    if media == "video":
+        fmt = "best[ext=mp4][vcodec!=none][acodec!=none]/best[ext=mp4]/best"
+    else:
+        fmt = "bestaudio[ext=m4a]/bestaudio/best"
+
+    ydl_opts = {
+        "format": fmt,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "noplaylist": True,
+        "extract_flat": False,
+    }
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(youtube_url, download=False)
+            stream_url = info.get("url")
+            if not stream_url:
+                raise HTTPException(status_code=404, detail="Could not extract stream URL")
+
+            return {
+                "videoId": video_id,
+                "title": info.get("title"),
+                "duration": info.get("duration"),
+                "streamUrl": stream_url,
+                "ext": info.get("ext", "m4a" if media == "audio" else "mp4"),
+                "media": media,
+            }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
